@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createDepremService, buildAfadUrl } = require('../lib/sources');
+const { createDepremService, buildAfadUrl, mergeSources, dedupeKey } = require('../lib/sources');
 
 const SAMPLE = [{ tarih: '2026.11.10', saat: '12:31:20', enlem: '38.46', boylam: '39.07', derinlik: '19.2', buyukluk: '1.9', yer: 'SARITOSUN', sehir: 'ELAZIG' }];
 
@@ -15,19 +15,43 @@ function failingSource(name, message = 'boom') {
     return { name, load: async () => { throw new Error(message); } };
 }
 
-test('birincil kaynak çalışınca yedek hiç çağrılmaz', async () => {
-    let fallbackCalled = false;
+test('iki kaynak da çalışınca birleşik liste döner (merged)', async () => {
+    const afadExtra = [{ tarih: '2026.11.10', saat: '14:05:00', enlem: '37.01', boylam: '35.32', derinlik: '8.1', buyukluk: '3.2', yer: 'ADANA', sehir: 'ADANA' }];
     const service = createDepremService({
-        sources: [
-            okSource('kandilli'),
-            { name: 'afad', load: async () => { fallbackCalled = true; return SAMPLE; } }
-        ]
+        sources: [okSource('kandilli', SAMPLE), okSource('afad', afadExtra)]
     });
 
     const result = await service.getirDepremler();
-    assert.equal(result.source, 'kandilli');
+    assert.equal(result.source, 'merged');
+    assert.equal(result.depremler.length, 2);
+    assert.equal(result.errors.length, 0);
+});
+
+test('aynı deprem iki kaynakta varsa tek kayıt kalır (dedupe)', async () => {
+    const duplicate = [{ ...SAMPLE[0], enlem: '38.4602', buyukluk: '2.0' }];
+    const service = createDepremService({
+        sources: [okSource('kandilli', SAMPLE), okSource('afad', duplicate)]
+    });
+
+    const result = await service.getirDepremler();
+    assert.equal(result.source, 'merged');
     assert.equal(result.depremler.length, 1);
-    assert.equal(fallbackCalled, false);
+    assert.equal(result.depremler[0].yer, 'SARITOSUN');
+});
+
+test('mergeSources ilk listedeki kaydı korur ve sırayı bozmaz', () => {
+    const kandilli = [SAMPLE[0]];
+    const afad = [{ ...SAMPLE[0], enlem: '38.4602', yer: 'AFAD-ADLI' }, { tarih: '2026.11.11', saat: '01:00:00', enlem: '39.5', boylam: '44.0', derinlik: '5', buyukluk: '2.5', yer: 'VAN', sehir: 'VAN' }];
+
+    const merged = mergeSources([kandilli, afad]);
+    assert.equal(merged.length, 2);
+    assert.equal(merged[0].yer, 'SARITOSUN');
+    assert.equal(merged[1].yer, 'VAN');
+});
+
+test('dedupeKey enlem/boylamı 3 haneye yuvarlar', () => {
+    assert.equal(dedupeKey({ tarih: '2026.11.10', saat: '12:31:20', enlem: '38.46014', boylam: '39.07041' }), dedupeKey({ tarih: '2026.11.10', saat: '12:31:20', enlem: '38.46016', boylam: '39.07043' }));
+    assert.notEqual(dedupeKey({ tarih: '2026.11.10', saat: '12:31:20', enlem: '38.46014', boylam: '39.07' }), dedupeKey({ tarih: '2026.11.10', saat: '12:31:20', enlem: '38.46066', boylam: '39.07' }));
 });
 
 test('birincil kaynak düşünce yedek kaynak devreye girer', async () => {
