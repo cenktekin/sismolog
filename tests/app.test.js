@@ -73,6 +73,7 @@ test('güvenlik başlıkları yanıtta mevcut (helmet)', async () => {
         assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
         assert.equal(res.headers.get('x-frame-options'), 'SAMEORIGIN');
         assert.ok(res.headers.get('content-security-policy'));
+        assert.equal(res.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
     });
 });
 
